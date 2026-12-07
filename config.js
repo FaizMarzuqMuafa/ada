@@ -47,9 +47,9 @@ global.perf = {
 
 // ===== IDENTITAS BOT (WAJIB DIISI) =====
 // Nomor pakai kode negara, tanpa + atau spasi. Contoh: 628123456789
-global.owners = [] // Nomor owner (boleh lebih dari satu)
+global.owners = [6288212949095] // Nomor owner (boleh lebih dari satu)
 global.ownername = 'ImYanXian' // Nama owner
-global.nomorbot = '' // Nomor yang dipakai bot
+global.nomorbot = '62887435190192' // Nomor yang dipakai bot
 global.namebot = "Kaguya MD" // Nama bot
 global.creator = "YannRzy Official" // Nama kreator di menu
 global.versi = "10.0" // Versi bot
