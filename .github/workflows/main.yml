@@ -2,6 +2,8 @@
 #  PROMISE · WhatsApp bot runner (UNIVERSAL)
 #
 #  • Bisa dipakai untuk script bot WA apa saja (Baileys, whatsapp-web.js, dll).
+#    Sudah dicoba dibaca dari 3 script: Kaguya MD, Xeryuu-MD, Ourin.
+#  • Folder bot otomatis dideteksi (boleh di root repo atau di dalam subfolder).
 #  • Session + storage + semua file lain dibackup BERSAMA dalam satu commit di repo
 #    (tidak ada lagi artifact terpisah / session_run_id).
 #  • Yang di-commit HANYA file yang berubah / baru / terhapus. Tidak ada perubahan = tidak ada commit.
@@ -21,6 +23,19 @@ name: PROMISE
 
 on:
   workflow_dispatch:
+    inputs:
+      bot_number:
+        description: "Nomor WhatsApp BOT (628xxx). Isi hanya kalau config bot masih kosong."
+        required: false
+        type: string
+      owner_number:
+        description: "Nomor WhatsApp OWNER (628xxx). Opsional."
+        required: false
+        type: string
+      owner_name:
+        description: "Nama owner. Opsional."
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -38,7 +53,8 @@ jobs:
 
     env:
       TARGET_BRANCH: ${{ github.ref_name }}
-      NODE_VERSION: "24"
+      NODE_VERSION: "22"        # 22 cocok untuk Kaguya, Xeryuu (20-24), dan Ourin (>=20)
+      BOT_DIR_INPUT: ""         # kosong = deteksi otomatis folder yang berisi package.json
       BACKUP_INTERVAL: "1800"   # detik; 1800 = 30 menit
       USE_WARP: "true"          # "false" kalau tidak butuh Cloudflare WARP
       START_CMD: ""             # kosong = otomatis (npm start / node <main> / node index.js)
@@ -139,18 +155,55 @@ jobs:
           key: npm-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
 
-      - name: 📚 Install dependencies
+      - name: 📂 Deteksi folder bot
         run: |
-          T=$(date +%s)
-          if [ -f pnpm-lock.yaml ]; then
-            corepack enable && pnpm install --frozen-lockfile || pnpm install
-          elif [ -f yarn.lock ]; then
-            corepack enable && yarn install --frozen-lockfile || yarn install
-          else
-            npm ci --no-audit --no-fund --prefer-offline \
-              || npm install --no-audit --no-fund
+          REL="$BOT_DIR_INPUT"
+          if [ -z "$REL" ]; then
+            # package.json paling dangkal (di luar node_modules/.git) = folder bot
+            P=$(find . -maxdepth 3 -name package.json -not -path '*/node_modules/*' -not -path './.git/*' \
+                | awk '{ print gsub("/","/") " " $0 }' | sort -n | head -n1 | cut -d' ' -f2-)
+            [ -n "$P" ] || { echo "::error::package.json tidak ditemukan di repo."; exit 1; }
+            REL=$(dirname "$P")
           fi
-          echo "NPM_SEC=$(( $(date +%s) - T ))" >> "$GITHUB_ENV"
+          DIR=$(cd "$GITHUB_WORKSPACE/$REL" && pwd)
+          echo "BOT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Folder bot: $DIR"
+
+      - name: ⚙️ Isi config bot (nomor/owner dari input)
+        working-directory: ${{ env.BOT_DIR }}
+        env:
+          IN_BOT: ${{ inputs.bot_number }}
+          IN_OWNER: ${{ inputs.owner_number }}
+          IN_NAME: ${{ inputs.owner_name }}
+        run: |
+          # Banyak bot menanyakan nomor lewat terminal, padahal Actions tidak punya terminal.
+          # Nilai dari input diisi langsung ke file config. Pola yang dikenali:
+          #   pairingNumber: "..."                      (Ourin, Xeryuu)
+          #   global.nomorbot / global.botnumber = '..'  (Kaguya, Xeryuu)
+          #   global.owners / global.owner / owner: { number: [..] }
+          #   global.ownername / global.namaOwner / owner: { name: ".." }
+          # Hanya jalan kalau input diisi. Setelah terisi, config ikut dibackup ke repo.
+          export BOT="${IN_BOT//[^0-9]/}" OWN="${IN_OWNER//[^0-9]/}" NAME="${IN_NAME//[^A-Za-z0-9 _.-]/}"
+          # 08xxx -> 628xxx (WhatsApp butuh kode negara; default Indonesia)
+          [[ "$BOT" == 0* ]] && BOT="62${BOT#0}"
+          [[ "$OWN" == 0* ]] && OWN="62${OWN#0}"
+          export BOT OWN
+          for f in config.js settings.js setting.js config.cjs; do
+            [ -f "$f" ] || continue
+            if [ -n "$BOT" ]; then
+              perl -0pi -e 's/(pairingNumber\s*[:=]\s*)(["\x27])[^"\x27]*\2/${1}"$ENV{BOT}"/g; s/(global\.(?:nomorbot|botnumber|botNumber|nomerbot)\s*=\s*)(["\x27])[^"\x27]*\2/${1}\x27$ENV{BOT}\x27/g' "$f"
+              echo "$f: nomor bot diisi"
+            fi
+            if [ -n "$OWN" ]; then
+              perl -0pi -e 's/(global\.owners\s*=\s*)\[[^\]]*\]/${1}\[\x27$ENV{OWN}\x27\]/; s/(global\.owner\s*=\s*)(["\x27])[^"\x27]*\2/${1}\x27$ENV{OWN}\x27/; s/(owner:\s*\{[^}]*?\bnumber:\s*)\[[^\]]*\]/${1}\["$ENV{OWN}"\]/s' "$f"
+              echo "$f: nomor owner diisi"
+            fi
+            if [ -n "$NAME" ]; then
+              perl -0pi -e 's/(global\.(?:ownername|namaOwner|ownerName)\s*=\s*)(["\x27])[^"\x27]*\2/${1}"$ENV{NAME}"/; s/(owner:\s*\{[^}]*?\bname:\s*)"[^"]*"/${1}"$ENV{NAME}"/s' "$f"
+              echo "$f: nama owner diisi"
+            fi
+          done
+          exit 0
 
       - name: 🌐 WARP · tunggu connected
         if: env.USE_WARP == 'true'
@@ -169,7 +222,37 @@ jobs:
           echo "WARP_SEC=$(cat /tmp/warp.sec)" >> "$GITHUB_ENV"
           warp-cli --accept-tos status
 
-      # ═══════════ 2b · Library + script backup (dipakai semua step) ═══════════
+      - name: 📚 Install dependencies
+        working-directory: ${{ env.BOT_DIR }}
+        env:
+          npm_config_fetch_retries: "6"
+          npm_config_fetch_retry_mintimeout: "3000"
+          npm_config_fetch_retry_maxtimeout: "30000"
+          npm_config_fetch_timeout: "180000"
+        run: |
+          # WARP sudah connected di step sebelumnya, jadi koneksi tidak terputus di tengah install.
+          T=$(date +%s)
+          install_once() {
+            if [ -f pnpm-lock.yaml ]; then
+              corepack enable && pnpm install --frozen-lockfile
+            elif [ -f yarn.lock ]; then
+              corepack enable && yarn install --frozen-lockfile
+            elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+              npm ci --no-audit --no-fund --prefer-offline || npm install --no-audit --no-fund
+            else
+              npm install --no-audit --no-fund
+            fi
+          }
+          ok=0
+          for n in 1 2 3; do
+            echo "── Install percobaan $n/3 ──"
+            if install_once; then ok=1; break; fi
+            echo "Gagal, ulangi 10 detik lagi..."
+            sleep 10
+          done
+          [ "$ok" = 1 ] || { echo "::error::npm install gagal 3x"; exit 1; }
+          echo "NPM_SEC=$(( $(date +%s) - T ))" >> "$GITHUB_ENV"
+
       - name: 🧰 Siapkan library & script backup
         run: |
           # ── library umum: deteksi perintah start & deteksi session ──
@@ -186,7 +269,7 @@ jobs:
           #  - ada creds.json (Baileys) dengan "registered": true, atau
           #  - folder .wwebjs_auth (whatsapp-web.js) tidak kosong
           has_session() {
-            cd "$GITHUB_WORKSPACE" || return 1
+            cd "${BOT_DIR:-$GITHUB_WORKSPACE}" || return 1
             if [ -n "$SESSION_DIR" ] && [ -n "$(ls -A "$SESSION_DIR" 2>/dev/null)" ]; then return 0; fi
             local f
             while IFS= read -r -d '' f; do
@@ -246,6 +329,7 @@ jobs:
           chmod +x /tmp/backup.sh
 
       - name: 🤖 Info bot
+        working-directory: ${{ env.BOT_DIR }}
         id: sess
         run: |
           source /tmp/lib.sh
@@ -282,12 +366,21 @@ jobs:
 
       # ═══════════ 3 · Pairing (hanya kalau session belum ada) ═══════════
       - name: 🔐 Pairing · ambil kode
+        working-directory: ${{ env.BOT_DIR }}
         if: steps.sess.outputs.has == 'false'
         run: |
           cat > /tmp/pair-lib.sh <<'EOS'
           LOG=/tmp/pair-bot.log
           clean()       { sed -E 's/\x1B\[[0-9;]*[A-Za-z]//g'; }
-          latest_code() { clean < "$LOG" | grep -iE 'code|kode' | grep -oE '\b[A-Z0-9]{4}-?[A-Z0-9]{4}\b' | tail -n1 || true; }
+          # Kode ada di baris yang sama atau 1-4 baris setelah tulisan "pairing"/"kode".
+          # Format utama XXXX-XXXX; cadangan: 8 karakter huruf/angka yang berdiri sendiri di satu baris.
+          latest_code() {
+            local blk c
+            blk=$(clean < "$LOG" | grep -iE -A4 'kode pairing|pairing code|your code|login code|kode:|kode tautan|link code')
+            c=$(printf '%s\n' "$blk" | grep -oE '\b[A-Z0-9]{4}-[A-Z0-9]{4}\b' | tail -n1)
+            [ -z "$c" ] && c=$(printf '%s\n' "$blk" | grep -oE '^[^A-Za-z0-9]*[A-Z0-9]{8}[^A-Za-z0-9]*$' | grep -oE '[A-Z0-9]{8}' | tail -n1)
+            printf '%s\n' "$c"
+          }
           stop_bot()    { local pid; pid=$(cat /tmp/pair.pid 2>/dev/null || true); [ -n "$pid" ] && kill -TERM -- "-$pid" 2>/dev/null || true; }
           banner() {
             local t; t=$(TZ=Asia/Jakarta date '+%H:%M:%S')
@@ -322,6 +415,7 @@ jobs:
           fi
 
       - name: 🔐 Pairing · tunggu terpasang
+        working-directory: ${{ env.BOT_DIR }}
         id: pairing
         if: steps.sess.outputs.has == 'false'
         timeout-minutes: 9
@@ -359,6 +453,7 @@ jobs:
 
       # ═══════════ 4 · Bot (+ backup berkala di background) ═══════════
       - name: 🚀 Start bot (restart otomatis, maks 5 jam)
+        working-directory: ${{ env.BOT_DIR }}
         run: |
           # backup berkala; hanya commit kalau ada file berubah
           setsid nohup bash -c 'while true; do sleep "$BACKUP_INTERVAL"; bash /tmp/backup.sh; done' \
