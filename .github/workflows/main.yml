@@ -103,9 +103,11 @@ jobs:
             DEB=$(ls "$D"/cloudflare-warp*.deb | head -n1)
           fi
 
-          if ! sudo dpkg -i "$DEB"; then
-            sudo apt-get update
-            sudo apt-get install -f -y --no-install-recommends
+          # Ubuntu runner baru menarik ~60 paket dependensi (webkit dll), jadi bagian ini bisa 1-3 menit.
+          export DEBIAN_FRONTEND=noninteractive
+          if ! sudo -E dpkg -i "$DEB"; then
+            sudo -E apt-get update
+            sudo -E apt-get install -f -y --no-install-recommends -o Acquire::Retries=3
           fi
 
           sudo systemctl start warp-svc
@@ -208,12 +210,12 @@ jobs:
       - name: 🌐 WARP · tunggu connected
         if: env.USE_WARP == 'true'
         run: |
-          for i in $(seq 1 240); do
+          for i in $(seq 1 720); do
             [ -f /tmp/warp.done ] && break
             sleep 0.5
           done
           if [ "$(cat /tmp/warp.done 2>/dev/null)" != "ok" ]; then
-            echo "::error::WARP gagal atau timeout (120 detik)"
+            echo "::error::WARP gagal atau timeout (6 menit)"
             echo "------ LOG WARP ------"
             cat /tmp/warp.log || true
             warp-cli --accept-tos status || true
