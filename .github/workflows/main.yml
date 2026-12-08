@@ -1,23 +1,27 @@
 # ─────────────────────────────────────────────────────────────────────────────
-#  PROMISE · WhatsApp bot runner (UNIVERSAL)
+#  PROMISE · WhatsApp bot runner (UNIVERSAL · versi 5 JAM)
 #
-#  • Bisa dipakai untuk script bot WA apa saja (Baileys, whatsapp-web.js, dll).
-#    Sudah dicoba dibaca dari 3 script: Kaguya MD, Xeryuu-MD, Ourin.
-#  • Folder bot otomatis dideteksi (boleh di root repo atau di dalam subfolder).
-#  • Session + storage + semua file lain dibackup BERSAMA dalam satu commit di repo
-#    (tidak ada lagi artifact terpisah / session_run_id).
-#  • Yang di-commit HANYA file yang berubah / baru / terhapus. Tidak ada perubahan = tidak ada commit.
-#  • Semua file ikut (termasuk yang ada di .gitignore) kecuali node_modules.
-#  • File > 95 MB dilewati (batas GitHub 100 MB).
-#  • Backup berkala tiap 30 menit + backup akhir + backup langsung setelah pairing.
+#  Fitur
+#   • Universal: Baileys / whatsapp-web.js / dll. Sudah dicoba dibaca dari
+#     Kaguya MD, Xeryuu-MD, dan Ourin. Folder bot (root atau subfolder) dideteksi otomatis.
+#   • Bot jalan 5 jam, lalu RESTART OTOMATIS (pakai token bawaan GitHub, tanpa PAT).
+#   • Session + storage + semua file dibackup BERSAMA ke repo (satu commit).
+#     Hanya file yang berubah / baru / terhapus yang di-commit; tidak ada perubahan = tidak ada commit.
+#     Semua file ikut (termasuk .gitignore) kecuali node_modules; file > 95 MB dilewati.
+#   • Backup tiap 30 menit + backup akhir + backup langsung setelah pairing.
+#   • Pairing hanya di run pertama. Restart berikutnya memakai session dari repo.
+#   • Pasang ffmpeg + ffprobe otomatis (fitur stiker/audio/video). Cloudflare WARP opsional.
 #
-#  Cara pakai:
-#   1. Taruh file ini di .github/workflows/promise.yml
-#   2. Tidak butuh PAT. Semua pakai token bawaan GitHub (secret PAT_TOKEN, kalau ada, diabaikan).
-#   3. Jalankan workflow. Run pertama otomatis minta pairing (lihat kode di log).
-#      Run berikutnya otomatis memakai session yang sudah ada di repo.
+#  Cara pakai
+#   1. Simpan sebagai .github/workflows/promise.yml di repo PRIVATE.
+#   2. Settings > Actions > General > Workflow permissions = "Read and write permissions".
+#   3. Jalankan workflow (tab Actions > Run workflow). Run pertama: isi bot_number (628xxx),
+#      lalu ambil kode pairing dari log / notice. Setelah itu tidak perlu input apa pun.
 #
-#  PERINGATAN: session, .env, token ikut ter-commit. WAJIB pakai repo PRIVATE.
+#  Pengaturan (bagian env di bawah): NODE_VERSION, RUN_DURATION, BACKUP_INTERVAL,
+#  INSTALL_FFMPEG, USE_WARP, WARP_REQUIRED, START_CMD, SESSION_DIR, BOT_DIR_INPUT.
+#
+#  PERINGATAN: session, .env, dan token ikut ter-commit. WAJIB pakai repo PRIVATE.
 # ─────────────────────────────────────────────────────────────────────────────
 name: PROMISE
 
@@ -35,11 +39,6 @@ on:
       owner_name:
         description: "Nama owner. Opsional."
         required: false
-        type: string
-      durasi:
-        description: "Lama bot jalan sebelum restart. Contoh: 3m (tes), 5h (normal, default)."
-        required: false
-        default: "5h"
         type: string
 
 permissions:
@@ -60,7 +59,7 @@ jobs:
       TARGET_BRANCH: ${{ github.ref_name }}
       NODE_VERSION: "22"        # 22 cocok untuk Kaguya, Xeryuu (20-24), dan Ourin (>=20)
       BOT_DIR_INPUT: ""         # kosong = deteksi otomatis folder yang berisi package.json
-      RUN_DURATION: ${{ inputs.durasi || '5h' }}   # isi input "durasi" = 3m untuk tes, default 5h
+      RUN_DURATION: "5h"        # lama bot jalan sebelum restart otomatis (batas Actions 6 jam)
       BACKUP_INTERVAL: "1800"   # detik; 1800 = 30 menit
       INSTALL_FFMPEG: "true"    # pasang ffmpeg + ffprobe sistem (dipakai fitur stiker/audio/video)
       USE_WARP: "true"          # "false" kalau tidak butuh Cloudflare WARP
@@ -558,5 +557,4 @@ jobs:
           WF="${WF%%@*}"
           echo "Memicu ulang: $WF @ $TARGET_BRANCH"
 
-          DUR=$(cat /tmp/run.duration 2>/dev/null || echo 5h)
-          gh workflow run "$WF" --ref "$TARGET_BRANCH" -f durasi="$DUR"
+          gh workflow run "$WF" --ref "$TARGET_BRANCH"
