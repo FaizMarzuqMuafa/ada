@@ -13,7 +13,7 @@
 #
 #  Cara pakai:
 #   1. Taruh file ini di .github/workflows/promise.yml
-#   2. Secret PAT_TOKEN TIDAK wajib. Kalau diisi, harus punya izin tulis (Contents + Actions).
+#   2. Tidak butuh PAT. Semua pakai token bawaan GitHub (secret PAT_TOKEN, kalau ada, diabaikan).
 #   3. Jalankan workflow. Run pertama otomatis minta pairing (lihat kode di log).
 #      Run berikutnya otomatis memakai session yang sudah ada di repo.
 #
@@ -55,6 +55,7 @@ jobs:
       TARGET_BRANCH: ${{ github.ref_name }}
       NODE_VERSION: "22"        # 22 cocok untuk Kaguya, Xeryuu (20-24), dan Ourin (>=20)
       BOT_DIR_INPUT: ""         # kosong = deteksi otomatis folder yang berisi package.json
+      RUN_DURATION: "3m"        # MODE TES: bot jalan 3 menit lalu restart. Setelah beres tes, ganti ke "5h"
       BACKUP_INTERVAL: "1800"   # detik; 1800 = 30 menit
       USE_WARP: "true"          # "false" kalau tidak butuh Cloudflare WARP
       START_CMD: ""             # kosong = otomatis (npm start / node <main> / node index.js)
@@ -455,16 +456,16 @@ jobs:
         run: bash /tmp/backup.sh
 
       # ═══════════ 4 · Bot (+ backup berkala di background) ═══════════
-      - name: 🚀 Start bot (restart otomatis, maks 5 jam)
+      - name: 🚀 Start bot (restart otomatis, sesuai RUN_DURATION)
         working-directory: ${{ env.BOT_DIR }}
         run: |
           # backup berkala; hanya commit kalau ada file berubah
           setsid nohup bash -c 'while true; do sleep "$BACKUP_INTERVAL"; bash /tmp/backup.sh; done' \
             > /tmp/backup-loop.log 2>&1 < /dev/null &
           echo $! > /tmp/backup-loop.pid
-          echo "Backup berkala aktif tiap ${BACKUP_INTERVAL} detik."
+          echo "Backup berkala aktif tiap ${BACKUP_INTERVAL} detik. Bot jalan selama ${RUN_DURATION}, lalu restart."
 
-          timeout 5h bash -c '
+          timeout -k 10 "$RUN_DURATION" bash -c '
           while true; do
             echo "=============================="
             echo "PROMISE BOT START: $BOT_CMD"
@@ -491,7 +492,7 @@ jobs:
       - name: 🔁 Auto restart
         if: success()
         env:
-          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}   # token bawaan; secret PAT_TOKEN diabaikan
         run: |
           WF="${GITHUB_WORKFLOW_REF#*/.github/workflows/}"
           WF="${WF%%@*}"
